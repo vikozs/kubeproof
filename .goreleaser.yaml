@@ -1,0 +1,51 @@
+version: 2
+
+project_name: kubeproof
+
+builds:
+  - id: kubeproof
+    main: ./cmd/kubeproof
+    binary: kubeproof
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/vikozs/kubeproof/internal/version.Version={{.Version}}
+      - -X github.com/vikozs/kubeproof/internal/version.Commit={{.Commit}}
+      - -X github.com/vikozs/kubeproof/internal/version.Date={{.Date}}
+
+archives:
+  - id: default
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- title .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "386" }}i386
+      {{- else }}{{ .Arch }}{{ end }}
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: git
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+release:
+  prerelease: auto

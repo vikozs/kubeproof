@@ -1,0 +1,28 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: payments
+  namespace: commerce
+spec:
+  to:
+    kind: Service
+    name: payments
+---
+apiVersion: apps.openshift.io/v1
+kind: DeploymentConfig
+metadata:
+  name: payments
+  namespace: commerce
+spec:
+  selector:
+    app: payments
+  template:
+    metadata:
+      labels:
+        app: payments
+    spec:
+      containers:
+        - name: payments
+          image: image-registry.openshift-image-registry.svc:5000/commerce/payments
+          securityContext:
+            privileged: true

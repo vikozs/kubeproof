@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: edge-agent
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app: edge-agent
+  template:
+    metadata:
+      labels:
+        app: edge-agent
+    spec:
+      hostNetwork: true
+      volumes:
+        - name: k3s-data
+          hostPath:
+            path: /var/lib/rancher/k3s
+      containers:
+        - name: agent
+          image: example.com/edge-agent:v1.4.2
+          resources:
+            requests:
+              cpu: 50m
+            limits:
+              cpu: 200m
+              memory: 128Mi
