@@ -9,42 +9,6 @@ import (
 	"github.com/vikozs/kubeproof/internal/model"
 )
 
-type apiRisk struct {
-	APIVersion   string
-	Kind         string
-	DeprecatedIn kubeversion.Version
-	RemovedIn    kubeversion.Version
-	Replacement  string
-}
-
-var apiRisks = []apiRisk{
-	{"extensions/v1beta1", "Deployment", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"extensions/v1beta1", "DaemonSet", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"extensions/v1beta1", "ReplicaSet", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"apps/v1beta1", "Deployment", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"apps/v1beta1", "StatefulSet", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"apps/v1beta2", "Deployment", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"apps/v1beta2", "DaemonSet", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"apps/v1beta2", "ReplicaSet", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"apps/v1beta2", "StatefulSet", kubeversion.MustParse("1.9"), kubeversion.MustParse("1.16"), "apps/v1"},
-	{"extensions/v1beta1", "Ingress", kubeversion.MustParse("1.14"), kubeversion.MustParse("1.22"), "networking.k8s.io/v1"},
-	{"networking.k8s.io/v1beta1", "Ingress", kubeversion.MustParse("1.19"), kubeversion.MustParse("1.22"), "networking.k8s.io/v1"},
-	{"apiextensions.k8s.io/v1beta1", "CustomResourceDefinition", kubeversion.MustParse("1.16"), kubeversion.MustParse("1.22"), "apiextensions.k8s.io/v1"},
-	{"rbac.authorization.k8s.io/v1beta1", "Role", kubeversion.MustParse("1.17"), kubeversion.MustParse("1.22"), "rbac.authorization.k8s.io/v1"},
-	{"rbac.authorization.k8s.io/v1beta1", "RoleBinding", kubeversion.MustParse("1.17"), kubeversion.MustParse("1.22"), "rbac.authorization.k8s.io/v1"},
-	{"rbac.authorization.k8s.io/v1beta1", "ClusterRole", kubeversion.MustParse("1.17"), kubeversion.MustParse("1.22"), "rbac.authorization.k8s.io/v1"},
-	{"rbac.authorization.k8s.io/v1beta1", "ClusterRoleBinding", kubeversion.MustParse("1.17"), kubeversion.MustParse("1.22"), "rbac.authorization.k8s.io/v1"},
-	{"batch/v1beta1", "CronJob", kubeversion.MustParse("1.21"), kubeversion.MustParse("1.25"), "batch/v1"},
-	{"policy/v1beta1", "PodDisruptionBudget", kubeversion.MustParse("1.21"), kubeversion.MustParse("1.25"), "policy/v1"},
-	{"policy/v1beta1", "PodSecurityPolicy", kubeversion.MustParse("1.21"), kubeversion.MustParse("1.25"), "Pod Security Admission or a policy engine"},
-	{"autoscaling/v2beta1", "HorizontalPodAutoscaler", kubeversion.MustParse("1.23"), kubeversion.MustParse("1.25"), "autoscaling/v2"},
-	{"autoscaling/v2beta2", "HorizontalPodAutoscaler", kubeversion.MustParse("1.23"), kubeversion.MustParse("1.26"), "autoscaling/v2"},
-	{"flowcontrol.apiserver.k8s.io/v1beta1", "FlowSchema", kubeversion.MustParse("1.23"), kubeversion.MustParse("1.26"), "flowcontrol.apiserver.k8s.io/v1beta2 or newer"},
-	{"flowcontrol.apiserver.k8s.io/v1beta1", "PriorityLevelConfiguration", kubeversion.MustParse("1.23"), kubeversion.MustParse("1.26"), "flowcontrol.apiserver.k8s.io/v1beta2 or newer"},
-	{"flowcontrol.apiserver.k8s.io/v1beta2", "FlowSchema", kubeversion.MustParse("1.26"), kubeversion.MustParse("1.29"), "flowcontrol.apiserver.k8s.io/v1"},
-	{"flowcontrol.apiserver.k8s.io/v1beta2", "PriorityLevelConfiguration", kubeversion.MustParse("1.26"), kubeversion.MustParse("1.29"), "flowcontrol.apiserver.k8s.io/v1"},
-}
-
 func Resources(resources []model.Resource, target kubeversion.Version) []model.Finding {
 	var findings []model.Finding
 	for _, resource := range resources {
@@ -79,7 +43,7 @@ func requiredMetadata(resource model.Resource) []model.Finding {
 		findings = append(findings, finding(resource, "manifest.kind", model.SeverityHigh,
 			"Resource is missing kind.", "Set kind to the Kubernetes resource type."))
 	}
-	if resource.Name == "" {
+	if resource.Name == "" && resource.GenerateName == "" {
 		findings = append(findings, finding(resource, "manifest.name", model.SeverityHigh,
 			"Resource is missing metadata.name.", "Set a stable metadata.name for the resource."))
 	}
@@ -94,12 +58,12 @@ func apiLifecycle(resource model.Resource, target kubeversion.Version) []model.F
 		if target.AtLeast(risk.RemovedIn) {
 			return []model.Finding{finding(resource, "api.removed", model.SeverityCritical,
 				fmt.Sprintf("%s %s is removed in Kubernetes %s and is not served by target %s.", resource.APIVersion, resource.Kind, risk.RemovedIn.String(), target.String()),
-				fmt.Sprintf("Migrate this resource to %s before upgrading.", risk.Replacement))}
+				fmt.Sprintf("Migrate this resource to %s before upgrading.", risk.replacementFor(target)))}
 		}
 		if target.AtLeast(risk.DeprecatedIn) {
 			return []model.Finding{finding(resource, "api.deprecated", model.SeverityMedium,
 				fmt.Sprintf("%s %s is deprecated for target Kubernetes %s.", resource.APIVersion, resource.Kind, target.String()),
-				fmt.Sprintf("Migrate this resource to %s.", risk.Replacement))}
+				fmt.Sprintf("Migrate this resource to %s.", risk.replacementFor(target)))}
 		}
 	}
 	return nil
@@ -124,7 +88,7 @@ func workload(resource model.Resource) []model.Finding {
 
 	var hostNamespaces []string
 	for _, field := range []string{"hostNetwork", "hostPID", "hostIPC"} {
-		if value, _ := template.spec[field].(bool); value {
+		if value, _ := boolValue(template.spec, field); value {
 			hostNamespaces = append(hostNamespaces, field)
 		}
 	}
@@ -152,30 +116,74 @@ func workload(resource model.Resource) []model.Finding {
 		}
 	}
 
-	containers, containersOK := sliceValue(template.spec, "containers")
-	if !containersOK || len(containers) == 0 {
+	if containers, ok := sliceValue(template.spec, "containers"); !ok || len(containers) == 0 {
 		findings = append(findings, finding(resource, "workload.containers", model.SeverityHigh,
 			"Workload has no containers.", "Add at least one entry under spec.containers."))
-		return findings
 	}
-	for index, containerValue := range containers {
-		container, ok := containerValue.(map[string]any)
-		if !ok {
-			findings = append(findings, finding(resource, "workload.container-shape", model.SeverityHigh,
-				fmt.Sprintf("Container entry %d is not a mapping.", index+1), "Define each container as a mapping with name and image."))
-			continue
+	for _, group := range []struct{ field, label string }{
+		{"initContainers", "Init container"},
+		{"containers", "Container"},
+		{"ephemeralContainers", "Ephemeral container"},
+	} {
+		containers, _ := sliceValue(template.spec, group.field)
+		for index, containerValue := range containers {
+			container, ok := containerValue.(map[string]any)
+			if !ok {
+				findings = append(findings, finding(resource, "workload.container-shape", model.SeverityHigh,
+					fmt.Sprintf("%s entry %d is not a mapping.", group.label, index+1), "Define each container as a mapping with name and image."))
+				continue
+			}
+			// Kubernetes accepts no resources on ephemeral containers, and
+			// probes only on init containers that keep running as sidecars.
+			scope := containerScope{label: group.label, resources: group.field != "ephemeralContainers"}
+			switch group.field {
+			case "containers":
+				scope.probes = longRunning
+			case "initContainers":
+				scope.probes = longRunning && stringValue(container, "restartPolicy") == "Always"
+			}
+			findings = append(findings, containerChecks(resource, container, index, scope)...)
 		}
-		findings = append(findings, containerChecks(resource, container, index, longRunning)...)
 	}
 	return findings
 }
 
+// apiGroup returns the group part of an apiVersion; the core group is "core".
+func apiGroup(apiVersion string) string {
+	if group, _, found := strings.Cut(apiVersion, "/"); found {
+		return group
+	}
+	return "core"
+}
+
+// inGroup reports whether a resource belongs to one of the groups. Kinds are
+// only unique within a group. A resource without apiVersion is reported as
+// such and otherwise checked as the built-in kind.
+func inGroup(resource model.Resource, groups ...string) bool {
+	return resource.APIVersion == "" || containsString(groups, apiGroup(resource.APIVersion))
+}
+
+var workloadGroups = map[string][]string{
+	"Pod":                   {"core"},
+	"ReplicationController": {"core"},
+	"Deployment":            {"apps", "extensions"},
+	"StatefulSet":           {"apps"},
+	"DaemonSet":             {"apps", "extensions"},
+	"ReplicaSet":            {"apps", "extensions"},
+	"DeploymentConfig":      {"apps.openshift.io", "core"},
+	"Job":                   {"batch"},
+	"CronJob":               {"batch"},
+}
+
 func podSpec(resource model.Resource) (podTemplate, bool, bool) {
+	if !inGroup(resource, workloadGroups[resource.Kind]...) {
+		return podTemplate{}, false, false
+	}
 	spec, _ := mapValue(resource.Object, "spec")
 	switch resource.Kind {
 	case "Pod":
 		return podTemplate{spec: spec}, false, true
-	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "DeploymentConfig":
+	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController", "DeploymentConfig":
 		template, _ := mapValue(spec, "template")
 		pod, _ := mapValue(template, "spec")
 		return podTemplate{spec: pod}, true, true
@@ -196,12 +204,12 @@ func podSpec(resource model.Resource) (podTemplate, bool, bool) {
 
 func selectorChecks(resource model.Resource) []model.Finding {
 	switch resource.Kind {
-	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet":
+	case "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "ReplicationController":
 	default:
 		return nil
 	}
 	spec, _ := mapValue(resource.Object, "spec")
-	if selector, ok := mapValue(spec, "selector"); !ok || len(selector) == 0 {
+	if selector, ok := mapValue(spec, "selector"); (!ok || len(selector) == 0) && resource.Kind != "ReplicationController" {
 		return []model.Finding{finding(resource, "workload.selector", model.SeverityMedium,
 			"Controller is missing spec.selector.", "Set an immutable selector that matches the pod template labels.")}
 	}
@@ -214,7 +222,14 @@ func selectorChecks(resource model.Resource) []model.Finding {
 	return nil
 }
 
-func containerChecks(resource model.Resource, container map[string]any, index int, longRunning bool) []model.Finding {
+// containerScope says which checks apply to a kind of container.
+type containerScope struct {
+	label     string
+	resources bool
+	probes    bool
+}
+
+func containerChecks(resource model.Resource, container map[string]any, index int, scope containerScope) []model.Finding {
 	name := stringValue(container, "name")
 	displayName := name
 	if displayName == "" {
@@ -223,24 +238,27 @@ func containerChecks(resource model.Resource, container map[string]any, index in
 	var findings []model.Finding
 	if name == "" {
 		findings = append(findings, finding(resource, "container.name", model.SeverityHigh,
-			fmt.Sprintf("Container %d is missing name.", index+1), "Set a unique container name."))
+			fmt.Sprintf("%s %d is missing name.", scope.label, index+1), "Set a unique container name."))
 	}
 	image := stringValue(container, "image")
 	if image == "" {
 		findings = append(findings, finding(resource, "container.image", model.SeverityHigh,
-			fmt.Sprintf("Container %s is missing image.", displayName), "Set an explicit container image reference."))
+			fmt.Sprintf("%s %s is missing image.", scope.label, displayName), "Set an explicit container image reference."))
 	} else if usesLatestTag(image) {
 		findings = append(findings, finding(resource, "container.latest-tag", model.SeverityMedium,
-			fmt.Sprintf("Container %s uses a mutable image reference %q.", displayName, image),
+			fmt.Sprintf("%s %s uses a mutable image reference %q.", scope.label, displayName, image),
 			"Pin the image to an immutable digest or a non-latest version tag."))
 	}
 
 	resources, _ := mapValue(container, "resources")
 	for _, section := range []string{"requests", "limits"} {
+		if !scope.resources {
+			break
+		}
 		values, _ := mapValue(resources, section)
 		var missing []string
 		for _, resourceName := range []string{"cpu", "memory"} {
-			if value, exists := values[resourceName]; !exists || fmt.Sprint(value) == "" {
+			if value, exists := values[resourceName]; !exists || value == nil || fmt.Sprint(value) == "" {
 				missing = append(missing, resourceName)
 			}
 		}
@@ -250,12 +268,12 @@ func containerChecks(resource model.Resource, container map[string]any, index in
 				severity = model.SeverityMedium
 			}
 			findings = append(findings, finding(resource, "container.resources-"+section, severity,
-				fmt.Sprintf("Container %s is missing %s %s.", displayName, section, strings.Join(missing, " and ")),
+				fmt.Sprintf("%s %s is missing %s %s.", scope.label, displayName, section, strings.Join(missing, " and ")),
 				fmt.Sprintf("Set explicit %s for CPU and memory based on measured workload needs.", section)))
 		}
 	}
 
-	if longRunning {
+	if scope.probes {
 		var missing []string
 		if _, ok := mapValue(container, "readinessProbe"); !ok {
 			missing = append(missing, "readiness")
@@ -265,15 +283,15 @@ func containerChecks(resource model.Resource, container map[string]any, index in
 		}
 		if len(missing) > 0 {
 			findings = append(findings, finding(resource, "container.probes", model.SeverityLow,
-				fmt.Sprintf("Container %s is missing %s probes.", displayName, strings.Join(missing, " and ")),
+				fmt.Sprintf("%s %s is missing %s probes.", scope.label, displayName, strings.Join(missing, " and ")),
 				"Add probes that reflect application startup, readiness, and health behavior."))
 		}
 	}
 
 	securityContext, _ := mapValue(container, "securityContext")
-	if privileged, _ := securityContext["privileged"].(bool); privileged {
+	if privileged, _ := boolValue(securityContext, "privileged"); privileged {
 		findings = append(findings, finding(resource, "container.privileged", model.SeverityCritical,
-			fmt.Sprintf("Container %s runs privileged.", displayName),
+			fmt.Sprintf("%s %s runs privileged.", scope.label, displayName),
 			"Remove privileged mode and grant only the specific capabilities the workload requires."))
 	}
 	return findings
@@ -292,7 +310,8 @@ func usesLatestTag(image string) bool {
 }
 
 func rbac(resource model.Resource) []model.Finding {
-	if resource.Kind != "Role" && resource.Kind != "ClusterRole" {
+	if (resource.Kind != "Role" && resource.Kind != "ClusterRole") ||
+		!inGroup(resource, "rbac.authorization.k8s.io", "authorization.openshift.io") {
 		return nil
 	}
 	rules, ok := sliceValue(resource.Object, "rules")
@@ -328,7 +347,7 @@ func wildcardFields(rule map[string]any, fields ...string) []string {
 			continue
 		}
 		for _, value := range values {
-			if text, _ := value.(string); text == "*" {
+			if text, _ := value.(string); text == "*" || (field == "nonResourceURLs" && text == "/*") {
 				matches = append(matches, field)
 				break
 			}
@@ -339,13 +358,16 @@ func wildcardFields(rule map[string]any, fields ...string) []string {
 }
 
 func crd(resource model.Resource) []model.Finding {
-	if resource.Kind != "CustomResourceDefinition" {
+	if resource.Kind != "CustomResourceDefinition" || !inGroup(resource, "apiextensions.k8s.io") {
 		return nil
 	}
+	// v1beta1 defaults the scope, accepts a single spec.version, and accepts
+	// one schema for all versions in spec.validation. v1 has none of that.
+	legacy := resource.APIVersion == "apiextensions.k8s.io/v1beta1"
 	spec, _ := mapValue(resource.Object, "spec")
 	var findings []model.Finding
 	for _, field := range []string{"group", "scope"} {
-		if stringValue(spec, field) == "" {
+		if stringValue(spec, field) == "" && !(legacy && field == "scope") {
 			findings = append(findings, finding(resource, "crd."+field, model.SeverityHigh,
 				fmt.Sprintf("CRD is missing spec.%s.", field), fmt.Sprintf("Set spec.%s to a valid CRD value.", field)))
 		}
@@ -359,6 +381,9 @@ func crd(resource model.Resource) []model.Finding {
 	}
 
 	versions, ok := sliceValue(spec, "versions")
+	if name := stringValue(spec, "version"); legacy && len(versions) == 0 && name != "" {
+		versions, ok = []any{map[string]any{"name": name, "served": true, "storage": true}}, true
+	}
 	if !ok || len(versions) == 0 {
 		findings = append(findings, finding(resource, "crd.versions", model.SeverityCritical,
 			"CRD has no spec.versions configuration.", "Use apiextensions.k8s.io/v1 and define served, storage, and schema for each version."))
@@ -376,19 +401,28 @@ func crd(resource model.Resource) []model.Finding {
 		if versionName == "" {
 			versionName = fmt.Sprintf("#%d", index+1)
 		}
-		served, servedSet := version["served"].(bool)
+		served, servedSet := boolValue(version, "served")
 		if !servedSet {
 			findings = append(findings, finding(resource, "crd.served", model.SeverityHigh,
 				fmt.Sprintf("CRD version %s does not set served.", versionName), "Set served explicitly for every CRD version."))
 		}
-		if storage, _ := version["storage"].(bool); storage {
+		if storage, _ := boolValue(version, "storage"); storage {
 			storageVersions++
 		}
 		if served || !servedSet {
 			schema, schemaOK := mapValue(version, "schema")
 			openAPI, openAPIOK := mapValue(schema, "openAPIV3Schema")
+			severity := model.SeverityHigh
+			if legacy {
+				// Optional in v1beta1, required once the CRD moves to v1.
+				severity = model.SeverityMedium
+				if !openAPIOK {
+					schema, schemaOK = mapValue(spec, "validation")
+					openAPI, openAPIOK = mapValue(schema, "openAPIV3Schema")
+				}
+			}
 			if !schemaOK || !openAPIOK {
-				findings = append(findings, finding(resource, "crd.schema", model.SeverityHigh,
+				findings = append(findings, finding(resource, "crd.schema", severity,
 					fmt.Sprintf("Served CRD version %s has no OpenAPI v3 schema.", versionName),
 					"Add a structural schema under schema.openAPIV3Schema."))
 			} else if stringValue(openAPI, "type") != "object" {
@@ -428,6 +462,23 @@ func stringValue(object map[string]any, key string) string {
 	}
 	value, _ := object[key].(string)
 	return value
+}
+
+// boolValue reads a boolean the way kubectl does. It follows YAML 1.1, where
+// yes and on are booleans too; the YAML 1.2 decoder returns those as strings.
+func boolValue(object map[string]any, key string) (value, ok bool) {
+	switch typed := object[key].(type) {
+	case bool:
+		return typed, true
+	case string:
+		switch strings.ToLower(typed) {
+		case "y", "yes", "on", "true":
+			return true, true
+		case "n", "no", "off", "false":
+			return false, true
+		}
+	}
+	return false, false
 }
 
 func containsString(values []string, expected string) bool {

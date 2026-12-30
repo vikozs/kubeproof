@@ -15,7 +15,9 @@ import (
 )
 
 type Result struct {
+	// Files are shown in reports, Paths are where those files are on disk.
 	Files     []string
+	Paths     []string
 	Documents int
 	Resources []model.Resource
 }
@@ -35,21 +37,29 @@ func Load(input string) (Result, error) {
 		files = []string{input}
 		root = filepath.Dir(input)
 	} else {
-		err = filepath.WalkDir(input, func(path string, entry fs.DirEntry, walkErr error) error {
+		// WalkDir does not enter a root that is itself a symbolic link.
+		if root, err = filepath.EvalSymlinks(input); err != nil {
+			return Result{}, fmt.Errorf("access scan path %q: %w", input, err)
+		}
+		var links []string
+		err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
 			if entry.Type()&os.ModeSymlink != 0 {
-				if entry.IsDir() {
-					return filepath.SkipDir
+				if isYAML(path) {
+					links = append(links, path)
 				}
 				return nil
 			}
-			if !entry.IsDir() && isYAML(path) {
+			if entry.Type().IsRegular() && isYAML(path) {
 				files = append(files, path)
 			}
 			return nil
 		})
+		if err == nil {
+			files, err = addLinks(files, links)
+		}
 		if err != nil {
 			return Result{}, fmt.Errorf("walk scan path %q: %w", input, err)
 		}
@@ -68,6 +78,7 @@ func Load(input string) (Result, error) {
 		}
 		displayPath := filepath.ToSlash(relative)
 		result.Files = append(result.Files, displayPath)
+		result.Paths = append(result.Paths, path)
 
 		fileResult, loadErr := loadFile(path, displayPath)
 		if loadErr != nil {
@@ -77,6 +88,30 @@ func Load(input string) (Result, error) {
 		result.Resources = append(result.Resources, fileResult.Resources...)
 	}
 	return result, nil
+}
+
+// addLinks adds the symbolic links that lead to files not scanned already.
+// Links to directories are not followed, so a loop is not possible.
+func addLinks(files, links []string) ([]string, error) {
+	seen := make(map[string]bool, len(files))
+	for _, path := range files {
+		seen[path] = true
+	}
+	for _, link := range links {
+		target, err := filepath.EvalSymlinks(link)
+		if err != nil {
+			return nil, err
+		}
+		info, err := os.Stat(target)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() && !seen[target] {
+			seen[target] = true
+			files = append(files, link)
+		}
+	}
+	return files, nil
 }
 
 func isYAML(path string) bool {
@@ -118,25 +153,70 @@ func loadFile(path, displayPath string) (Result, error) {
 		}
 
 		source := model.Source{Path: displayPath, Document: document}
-		if kind, _ := object["kind"].(string); kind == "List" {
-			items, ok := object["items"].([]any)
-			if !ok {
-				return Result{}, fmt.Errorf("manifest %s document %d: List items must be an array", displayPath, document)
-			}
-			for index, value := range items {
-				item, ok := value.(map[string]any)
-				if !ok {
-					return Result{}, fmt.Errorf("manifest %s document %d item %d must be a mapping", displayPath, document, index+1)
-				}
-				itemSource := source
-				itemSource.Item = index + 1
-				result.Resources = append(result.Resources, resourceFrom(item, itemSource))
-			}
+		if !isList(object) {
+			result.Resources = append(result.Resources, resourceFrom(object, source))
 			continue
 		}
-		result.Resources = append(result.Resources, resourceFrom(object, source))
+		resources, err := expandList(object, source, 0)
+		if err != nil {
+			return Result{}, fmt.Errorf("manifest %s document %d%w", displayPath, document, err)
+		}
+		result.Resources = append(result.Resources, resources...)
 	}
 	return result, nil
+}
+
+// isList recognizes List and typed lists such as ClusterRoleList. Lists have
+// no name of their own, unlike a custom resource whose kind ends in List.
+func isList(object map[string]any) bool {
+	kind := stringValue(object, "kind")
+	if kind == "List" {
+		return true
+	}
+	if !strings.HasSuffix(kind, "List") || resourceFrom(object, model.Source{}).Name != "" {
+		return false
+	}
+	_, ok := object["items"].([]any)
+	return ok
+}
+
+// expandList returns the resources in a list and in the lists inside it. Items
+// are counted across the document, starting after offset.
+func expandList(object map[string]any, source model.Source, offset int) ([]model.Resource, error) {
+	items, ok := object["items"].([]any)
+	if !ok && object["items"] != nil {
+		return nil, errors.New(": List items must be an array")
+	}
+	kind := strings.TrimSuffix(stringValue(object, "kind"), "List")
+	var resources []model.Resource
+	for _, value := range items {
+		position := offset + len(resources) + 1
+		item, ok := value.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf(" item %d must be a mapping", position)
+		}
+		if isList(item) {
+			nested, err := expandList(item, source, offset+len(resources))
+			if err != nil {
+				return nil, err
+			}
+			resources = append(resources, nested...)
+			continue
+		}
+		source.Item = position
+		resource := resourceFrom(item, source)
+		if kind != "" {
+			// Items of a typed list may leave out what the list says.
+			if resource.Kind == "" {
+				resource.Kind = kind
+			}
+			if resource.APIVersion == "" {
+				resource.APIVersion = stringValue(object, "apiVersion")
+			}
+		}
+		resources = append(resources, resource)
+	}
+	return resources, nil
 }
 
 func isEmptyDocument(node *yaml.Node) bool {
@@ -156,6 +236,7 @@ func resourceFrom(object map[string]any, source model.Source) model.Resource {
 	}
 	if metadata, ok := object["metadata"].(map[string]any); ok {
 		resource.Name = stringValue(metadata, "name")
+		resource.GenerateName = stringValue(metadata, "generateName")
 		resource.Namespace = stringValue(metadata, "namespace")
 	}
 	return resource

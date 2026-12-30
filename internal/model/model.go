@@ -3,7 +3,9 @@ package model
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 type Severity string
@@ -55,12 +57,14 @@ func (s Source) String() string {
 }
 
 type Resource struct {
-	APIVersion string         `json:"apiVersion"`
-	Kind       string         `json:"kind"`
-	Namespace  string         `json:"namespace,omitempty"`
-	Name       string         `json:"name"`
-	Source     Source         `json:"source"`
-	Object     map[string]any `json:"-"`
+	APIVersion string `json:"apiVersion"`
+	Kind       string `json:"kind"`
+	Namespace  string `json:"namespace,omitempty"`
+	Name       string `json:"name"`
+	// GenerateName is the prefix for a name that the API server completes.
+	GenerateName string         `json:"generateName,omitempty"`
+	Source       Source         `json:"source"`
+	Object       map[string]any `json:"-"`
 }
 
 func (r Resource) Reference() string {
@@ -69,6 +73,9 @@ func (r Resource) Reference() string {
 		kind = "<missing-kind>"
 	}
 	name := r.Name
+	if name == "" && r.GenerateName != "" {
+		name = r.GenerateName + "<generated>"
+	}
 	if name == "" {
 		name = "<missing-name>"
 	}
@@ -136,4 +143,19 @@ type Report struct {
 	Summary       Summary   `json:"summary"`
 	Findings      []Finding `json:"findings"`
 	Scope         string    `json:"scope"`
+}
+
+// Printable makes text from a manifest safe for a terminal and a CI log. It
+// escapes control and formatting characters, and breaks up the markers that
+// CI systems read as commands.
+func Printable(text string) string {
+	var out strings.Builder
+	for _, char := range text {
+		if unicode.IsPrint(char) {
+			out.WriteRune(char)
+			continue
+		}
+		out.WriteString(strings.Trim(strconv.QuoteRuneToASCII(char), "'"))
+	}
+	return strings.NewReplacer("::", `:\u003a`, "##[", `##\u005b`).Replace(out.String())
 }

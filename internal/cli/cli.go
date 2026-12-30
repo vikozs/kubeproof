@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -98,7 +97,7 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 
 	collected, err := manifest.Load(options.inputPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
+		fmt.Fprintf(stderr, "error: %s\n", model.Printable(err.Error()))
 		return ExitError
 	}
 	findings := analyze.Resources(collected.Resources, target)
@@ -113,28 +112,16 @@ func runScan(args []string, stdout, stderr io.Writer) int {
 		findings,
 	)
 
-	writer := stdout
-	var outputFile *os.File
-	if options.output != "" && options.output != "-" {
-		outputFile, err = os.Create(options.output)
-		if err != nil {
-			fmt.Fprintf(stderr, "error: create output file %q: %v\n", options.output, err)
-			return ExitError
-		}
-		writer = outputFile
+	if options.output == "" || options.output == "-" {
+		err = report.Write(stdout, options.format, built)
+	} else {
+		err = writeFile(options.output, collected.Paths, func(writer io.Writer) error {
+			return report.Write(writer, options.format, built)
+		})
 	}
-	if err = report.Write(writer, options.format, built); err != nil {
-		if outputFile != nil {
-			_ = outputFile.Close()
-		}
-		fmt.Fprintf(stderr, "error: write report: %v\n", err)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: write report: %s\n", model.Printable(err.Error()))
 		return ExitError
-	}
-	if outputFile != nil {
-		if err = outputFile.Close(); err != nil {
-			fmt.Fprintf(stderr, "error: close output file %q: %v\n", options.output, err)
-			return ExitError
-		}
 	}
 
 	if options.failOn != "off" {
