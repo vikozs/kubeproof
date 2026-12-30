@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 ### Checks
 
 - API lifecycle covers all removals of storable kinds in the Kubernetes migration guide from 1.16 to 1.32, and
