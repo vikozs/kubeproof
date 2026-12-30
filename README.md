@@ -33,6 +33,8 @@ kubeproof scan ./manifests \
 
 `--fail-on off` disables the finding exit, while scan and usage errors still exit with code 2.
 
+A directory is scanned recursively for `.yaml` and `.yml` files. Symbolic links to files are read, links to directories inside it are not followed, and a broken link to a manifest is an error. `--output` refuses to overwrite a scanned manifest.
+
 | Exit code | Meaning |
 | --- | --- |
 | `0` | Scan completed and the fail threshold was not reached |
@@ -43,12 +45,13 @@ kubeproof scan ./manifests \
 
 The first release checks:
 
-- Kubernetes APIs removed or deprecated for the selected target version
+- Kubernetes APIs removed or deprecated for the selected target version, following the [migration guide](https://kubernetes.io/docs/reference/using-api/deprecation-guide/) for removals from 1.16 to 1.32. The suggested replacement is one that the target serves. Other APIs, including those of add-ons and custom resources, are not judged.
 - Missing manifest identity and key pod-template fields
 - Mutable `latest` or untagged images
 - Missing CPU and memory requests or limits
 - Missing readiness or liveness probes on controller-managed workloads
 - Privileged containers and host namespace sharing
+- The same image, resource and privilege checks for init and ephemeral containers, where they apply
 - `hostPath` volumes
 - Broad RBAC wildcard rules
 - CRD versions, storage selection, served flags, and structural OpenAPI schemas

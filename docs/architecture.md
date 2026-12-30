@@ -22,7 +22,7 @@ text or JSON renderer
 
 The packages intentionally separate these stages:
 
-- `internal/manifest` recursively collects YAML, decodes multi-document streams, expands Kubernetes `List` objects, and records file/document/item evidence.
+- `internal/manifest` recursively collects YAML, decodes multi-document streams, expands Kubernetes `List` objects and typed lists, and records file/document/item evidence.
 - `internal/model` defines the normalized resource, finding, severity, summary, and report contracts.
 - `internal/analyze` runs checks over normalized resources without filesystem or output concerns.
 - `internal/report` builds stable evidence summaries and renders text or schema-versioned JSON.
@@ -40,4 +40,4 @@ Distribution adapters for k3s and OpenShift should enrich capability and API-lif
 
 ## Trust boundary
 
-YAML input is untrusted. Collection returns location-rich errors rather than skipping malformed documents. The current process does not execute templates, invoke plugins, load remote schemas, or follow directory symlinks.
+YAML input is untrusted. Collection returns location-rich errors rather than skipping malformed documents. The current process does not execute templates, invoke plugins, load remote schemas, or follow symbolic links to directories. Links to manifest files are read. Text from manifests is escaped before it is printed, and a report written with `--output` replaces a symbolic link instead of following it.

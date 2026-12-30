@@ -1,6 +1,9 @@
 package version
 
-import "fmt"
+import (
+	"fmt"
+	"runtime/debug"
+)
 
 var (
 	Version = "dev"
@@ -15,7 +18,14 @@ type BuildInfo struct {
 }
 
 func Info() BuildInfo {
-	return BuildInfo{Version: Version, Commit: Commit, Date: Date}
+	info := BuildInfo{Version: Version, Commit: Commit, Date: Date}
+	if info.Version == "dev" {
+		// Not a release build: go install records the module version itself.
+		if build, ok := debug.ReadBuildInfo(); ok && build.Main.Version != "" && build.Main.Version != "(devel)" {
+			info.Version = build.Main.Version
+		}
+	}
+	return info
 }
 
 func (i BuildInfo) String() string {

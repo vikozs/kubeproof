@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,23 +65,27 @@ func Build(input, target, failOn string, threshold model.Severity, files, docume
 }
 
 func Write(writer io.Writer, format string, report model.Report) error {
+	// The report is built in memory, so a write error cannot go unnoticed.
+	var buffer bytes.Buffer
 	switch strings.ToLower(format) {
 	case "text":
-		return writeText(writer, report)
+		writeText(&buffer, report)
 	case "json":
-		encoder := json.NewEncoder(writer)
+		encoder := json.NewEncoder(&buffer)
 		encoder.SetIndent("", "  ")
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(report)
+		if err := encoder.Encode(report); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf("unsupported output format %q (expected text or json)", format)
 	}
+	_, err := writer.Write(buffer.Bytes())
+	return err
 }
 
-func writeText(writer io.Writer, report model.Report) error {
-	if _, err := fmt.Fprintln(writer, "KubeProof static manifest assurance"); err != nil {
-		return err
-	}
+func writeText(writer *bytes.Buffer, report model.Report) {
+	fmt.Fprintln(writer, "KubeProof static manifest assurance")
 	fmt.Fprintf(writer, "Target Kubernetes: %s\n", report.Scan.TargetKubernetes)
 	fmt.Fprintf(writer, "Evidence: %d files, %d documents, %d resources\n",
 		report.Summary.Files, report.Summary.Documents, report.Summary.Resources)
@@ -102,10 +107,10 @@ func writeText(writer io.Writer, report model.Report) error {
 	} else {
 		for _, finding := range report.Findings {
 			fmt.Fprintf(writer, "[%s] %s %s\n", strings.ToUpper(string(finding.Severity)), finding.ID, finding.RuleID)
-			fmt.Fprintf(writer, "  Resource: %s\n", finding.Resource)
-			fmt.Fprintf(writer, "  Source: %s\n", finding.Source.String())
-			fmt.Fprintf(writer, "  Risk: %s\n", finding.Message)
-			fmt.Fprintf(writer, "  Fix: %s\n\n", finding.Remediation)
+			fmt.Fprintf(writer, "  Resource: %s\n", model.Printable(finding.Resource))
+			fmt.Fprintf(writer, "  Source: %s\n", model.Printable(finding.Source.String()))
+			fmt.Fprintf(writer, "  Risk: %s\n", model.Printable(finding.Message))
+			fmt.Fprintf(writer, "  Fix: %s\n\n", model.Printable(finding.Remediation))
 		}
 	}
 
@@ -117,10 +122,9 @@ func writeText(writer io.Writer, report model.Report) error {
 	if len(kinds) > 0 {
 		fmt.Fprintln(writer, "Resource inventory:")
 		for _, kind := range kinds {
-			fmt.Fprintf(writer, "  %s: %d\n", kind, report.Summary.ByKind[kind])
+			fmt.Fprintf(writer, "  %s: %d\n", model.Printable(kind), report.Summary.ByKind[kind])
 		}
 		fmt.Fprintln(writer)
 	}
 	fmt.Fprintf(writer, "Scope: %s\n", report.Scope)
-	return nil
 }
